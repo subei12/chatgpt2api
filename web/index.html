@@ -1446,7 +1446,7 @@
                 </div>
               </template>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">任务结束后移除本地对话</div><p class="setting-desc">图片任务完成、失败或超时后，隐藏对应的对话记录。</p></div>
+                <div class="setting-text"><div class="setting-name">任务结束后删除上游会话</div><p class="setting-desc">生图、对话、语音任务完成、失败或换号重试后，删除上游账号里的对应会话，防止共享账号被历史污染。</p></div>
                 <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': config.remove_conversation_after_result === value }" @click="config.remove_conversation_after_result = value" x-text="label"></button></template></div>
               </div>
             </div>
