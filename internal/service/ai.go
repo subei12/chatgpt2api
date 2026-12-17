@@ -149,11 +149,17 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			}
 			return nil
 		})
+		// 无论成功失败，本次尝试的上游会话用完就删：失败换号重试会再建
+		// 新会话，逐个删才不会污染共享账号。删除失败只记录，不影响结果。
+		if s.config.Account.RemoveConversation && conversationID != "" {
+			if delErr := client.DeleteConversation(context.Background(), conversationID); delErr != nil {
+				callLog.Add("删除上游会话失败", map[string]any{"conversation_id": conversationID, "error": delErr.Error()})
+			} else {
+				callLog.Add("已删除上游会话", map[string]any{"conversation_id": conversationID})
+			}
+		}
 		if err == nil {
 			s.accounts.MarkTextUsed(ctx, token)
-			if s.config.Account.RemoveConversation && conversationID != "" {
-				client.DeleteConversation(context.Background(), conversationID)
-			}
 			break
 		}
 		s.accounts.RecordTextError(ctx, token, err)
@@ -278,6 +284,19 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 	callLog.Add("已选择上游账号", map[string]any{"account_email": email, "position": index})
 	var data []byte
 	conversationID := ""
+	// 保留上游客户端引用，图片下载完（或本次尝试失败）后删除会话，
+	// 防止共享账号被历史生图污染。换号重试每次尝试都走这里，逐个删。
+	var webClient *chatgpt.OpenAIBackendAPI
+	deleteConversation := func() {
+		if webClient == nil || conversationID == "" || !s.config.Account.RemoveConversation {
+			return
+		}
+		if delErr := webClient.DeleteConversation(context.Background(), conversationID); delErr != nil {
+			callLog.Add("删除上游会话失败", map[string]any{"conversation_id": conversationID, "error": delErr.Error()})
+		} else {
+			callLog.Add("已删除上游会话", map[string]any{"conversation_id": conversationID})
+		}
+	}
 	if codex {
 		encoded := make([]string, 0, len(request.Images))
 		for _, image := range request.Images {
@@ -289,7 +308,8 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			callLog.Add("Codex 图片生成完成", map[string]any{"position": index})
 		}
 	} else {
-		client := chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
+		webClient = chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
+		client := webClient
 		callLog.Add("请求上游对话", map[string]any{"position": index, "model": s.config.DefaultModel})
 		content := []any{map[string]any{"type": "text", "text": imagePrompt(request.Prompt, request.Size, request.Quality)}}
 		for imageIndex, image := range request.Images {
@@ -324,10 +344,13 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		}
 	}
 	if err != nil {
+		deleteConversation()
 		imageErr := newImageError(err)
 		imageErr.ConversationID, imageErr.AccountEmail = conversationID, email
 		return ImageResult{}, imageRetryable(imageErr), imageErr
 	}
+	// 图片字节已下载到本地，上游会话不再需要，删掉防污染。
+	deleteConversation()
 	stored, err := s.images.Save(ctx, data, request.BaseURL)
 	if err != nil {
 		imageErr := newImageError(err)

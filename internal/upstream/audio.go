@@ -83,6 +83,8 @@ func (u *OpenAIBackendAPI) Speak(ctx context.Context, text string, voice string,
 	if err != nil {
 		return nil, "", err
 	}
+	// 合成完（或中途失败）就删掉回显会话，防止污染共享账号。
+	defer u.deleteConversationAfterUse(context.Background(), conversationID)
 	if messageID == "" {
 		detail, err := u.Conversation(ctx, conversationID)
 		if err != nil {
@@ -101,6 +103,11 @@ func (u *OpenAIBackendAPI) echoTurn(ctx context.Context, prompt string) (string,
 	err := retryTransient(ctx, budget, func() error {
 		var startErr error
 		conversationID, messageID, startErr = u.startConversationWithMessage(ctx, []map[string]any{{"role": "user", "content": prompt}}, u.options.DefaultUpstreamModelName, "", nil, false, false, func(string) error { return nil }, nil)
+		if startErr != nil {
+			// 每次失败重试都可能留下一个上游会话，逐个删掉，防污染。
+			u.deleteConversationAfterUse(context.Background(), conversationID)
+			conversationID, messageID = "", ""
+		}
 		return startErr
 	})
 	return conversationID, messageID, err

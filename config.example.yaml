@@ -29,7 +29,7 @@ account:
   # 是否自动移除无效账号
   auto_remove_invalid: true
   # 对话结束后是否移除对应会话
-  remove_conversation_after_result: false
+  remove_conversation_after_result: true  # 使用完删除上游会话，防止共享账号被历史污染（默认 true；设 false 保留账号历史）
 
 
 # 代理运行时设置

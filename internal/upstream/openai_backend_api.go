@@ -39,6 +39,7 @@ type OpenAIBackendOptions struct {
 	ImagePollTimeoutSeconds  float64
 	ImagePollIntervalSeconds float64
 	ImagePollInitialWait     float64
+	RemoveConversation       bool
 }
 
 type OpenAIBackendAPI struct {
@@ -63,7 +64,7 @@ type ClientProvider interface {
 }
 
 func NewOpenAIBackendAPI(token string, accountProxy string, proxy ClientProvider, cfg *config.Config) *OpenAIBackendAPI {
-	options := OpenAIBackendOptions{DefaultUpstreamModelName: cfg.DefaultModel, DefaultThinkingEffort: cfg.ThinkingEffort, ImagePollTimeoutSeconds: float64(cfg.Image.PollTimeoutSeconds), ImagePollIntervalSeconds: cfg.Image.PollIntervalSeconds, ImagePollInitialWait: cfg.Image.PollInitialWaitSeconds}
+	options := OpenAIBackendOptions{DefaultUpstreamModelName: cfg.DefaultModel, DefaultThinkingEffort: cfg.ThinkingEffort, ImagePollTimeoutSeconds: float64(cfg.Image.PollTimeoutSeconds), ImagePollIntervalSeconds: cfg.Image.PollIntervalSeconds, ImagePollInitialWait: cfg.Image.PollInitialWaitSeconds, RemoveConversation: cfg.Account.RemoveConversation}
 	return &OpenAIBackendAPI{baseURL: chatGPTBaseURL, accessToken: token, accountProxy: accountProxy, proxy: proxy, options: options, deviceID: uuid.NewString(), sessionID: uuid.NewString(), build: defaultBuildNumber, version: defaultDataBuild}
 }
 
@@ -219,7 +220,7 @@ func (u *OpenAIBackendAPI) prepareConversation(ctx context.Context, model string
 const prepareMaxUploadIDs = 2
 
 func preparePayload(model string, hints []string, mimeTypes []string, uploadIDs []string) map[string]any {
-	body := map[string]any{"client_prepare_state": "sent", "action": "next", "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": false, "local_function_names": []string{"local.continue_in_work"}, "client_prepare_dispatch": "debounced", "client_prepare_source": "composer_editor_state"}
+	body := map[string]any{"client_prepare_state": "sent", "action": "next", "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": true, "local_function_names": []string{"local.continue_in_work"}, "client_prepare_dispatch": "debounced", "client_prepare_source": "composer_editor_state"}
 	if len(hints) > 0 {
 		body["system_hints"] = hints
 	}
@@ -281,6 +282,16 @@ func (u *OpenAIBackendAPI) Conversation(ctx context.Context, id string) (map[str
 	var result map[string]any
 	err = json.NewDecoder(response.Body).Decode(&result)
 	return result, err
+}
+
+// deleteConversationAfterUse 在配置开启时删除上游会话，防止共享账号被
+// 历史对话污染。删除失败不影响主请求结果，只返回错误供调用方记录。
+// 一次请求换号重试会产生多个会话，调用方必须对每次尝试的会话都调用它。
+func (u *OpenAIBackendAPI) deleteConversationAfterUse(ctx context.Context, id string) error {
+	if id == "" || !u.options.RemoveConversation {
+		return nil
+	}
+	return u.DeleteConversation(ctx, id)
 }
 
 // DeleteConversation 调用网页端删除会话接口。
@@ -422,13 +433,17 @@ func (u *OpenAIBackendAPI) GenerateImage(ctx context.Context, prompt string, mod
 	}
 	conversationID, err := u.StartConversation(ctx, []map[string]any{{"role": "user", "content": content}}, model, "", []string{"picture_v2"}, false, func(string) error { return nil })
 	if err != nil {
+		// 失败的尝试也可能已在上游建了会话，换号重试前先删掉，防污染。
+		u.deleteConversationAfterUse(context.Background(), conversationID)
 		return nil, "", err
 	}
 	ids, err := u.PollImages(ctx, conversationID)
 	if err != nil {
+		u.deleteConversationAfterUse(context.Background(), conversationID)
 		return nil, conversationID, err
 	}
 	data, err := u.Download(ctx, conversationID, ids[0])
+	u.deleteConversationAfterUse(context.Background(), conversationID)
 	return data, conversationID, err
 }
 
@@ -508,7 +523,7 @@ func (u *OpenAIBackendAPI) conversationPayload(messages []map[string]any, model 
 	if search && !containsString(hints, "search") {
 		hints = append(hints, "search")
 	}
-	payload := map[string]any{"turn_attribution": map[string]string{"turn_trigger": "composer"}, "action": "next", "messages": messages, "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": false, "client_contextual_info": map[string]any{"app_name": "chatgpt.com", "app_surface": "codex_browser", "has_web_push_capabilities": true, "web_push_notification_permission": "default"}, "local_function_names": []string{"local.continue_in_work"}, "supported_encodings": []string{"v1"}, "genui_state_snapshots": []any{}, "client_prepare_state": "success"}
+	payload := map[string]any{"turn_attribution": map[string]string{"turn_trigger": "composer"}, "action": "next", "messages": messages, "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": true, "client_contextual_info": map[string]any{"app_name": "chatgpt.com", "app_surface": "codex_browser", "has_web_push_capabilities": true, "web_push_notification_permission": "default"}, "local_function_names": []string{"local.continue_in_work"}, "supported_encodings": []string{"v1"}, "genui_state_snapshots": []any{}, "client_prepare_state": "success"}
 	if len(hints) > 0 {
 		payload["system_hints"] = hints
 	}

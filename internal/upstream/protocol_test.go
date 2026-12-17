@@ -126,6 +126,9 @@ func TestConversationRequestShapeMatchesCapture(t *testing.T) {
 	if err := json.Unmarshal(data, &body); err != nil {
 		t.Fatal(err)
 	}
+	if body["is_do_not_remember"] != true {
+		t.Fatalf("conversation is_do_not_remember = %v, want true", body["is_do_not_remember"])
+	}
 	assertKeys(t, body, "turn_attribution", "action", "messages", "model", "parent_message_id", "timezone", "timezone_offset_min", "is_do_not_remember", "client_contextual_info", "local_function_names", "supported_encodings", "genui_state_snapshots", "client_prepare_state")
 	for _, forbidden := range []string{"conversation_mode", "system_hints", "supports_buffering", "force_parallel_switch", "paragen_cot_summary_display_override", "enable_message_followups"} {
 		if _, ok := body[forbidden]; ok {
@@ -180,6 +183,9 @@ func assertKeys(t *testing.T, value map[string]any, keys ...string) {
 
 func TestPreparePayloadIncludesAttachments(t *testing.T) {
 	body := preparePayload("auto", []string{"picture_v2"}, []string{"image/png"}, []string{"file_a", "file_b"})
+	if body["is_do_not_remember"] != true {
+		t.Fatalf("prepare is_do_not_remember = %v, want true", body["is_do_not_remember"])
+	}
 	assertKeys(t, body, "client_prepare_state", "action", "model", "parent_message_id", "timezone", "timezone_offset_min", "is_do_not_remember", "local_function_names", "client_prepare_dispatch", "client_prepare_source", "system_hints", "attachment_mime_types", "prepare_image_upload_ids")
 	if body["client_prepare_state"] != "sent" {
 		t.Fatalf("client_prepare_state = %v", body["client_prepare_state"])

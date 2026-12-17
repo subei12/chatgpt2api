@@ -19,6 +19,17 @@ func TestValidateBind(t *testing.T) {
 	}
 }
 
+func TestLoadRemoveConversationDefaultTrue(t *testing.T) {
+	t.Setenv("CHATGPT2API_AUTH_KEY", "test-key")
+	cfg, err := Load(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Account.RemoveConversation {
+		t.Fatal("remove_conversation_after_result must default to true")
+	}
+}
+
 func TestLoadBind(t *testing.T) {
 	t.Setenv("CHATGPT2API_AUTH_KEY", "test-key")
 	t.Setenv("PORT", "3999")
