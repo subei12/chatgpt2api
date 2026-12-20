@@ -28,6 +28,25 @@ func TestLoadRemoveConversationDefaultTrue(t *testing.T) {
 	if !cfg.Account.RemoveConversation {
 		t.Fatal("remove_conversation_after_result must default to true")
 	}
+	if !cfg.Account.AutoDisableMemoryOnImport {
+		t.Fatal("auto_disable_memory_on_import must default to true")
+	}
+	if cfg.Public()["auto_disable_memory_on_import"] != true {
+		t.Fatal("public config must expose auto_disable_memory_on_import=true")
+	}
+	// 保存其他分组时，缺失该字段不能把默认开冲成关
+	if _, err := cfg.Update(map[string]any{"refresh_account_interval_minute": 9}); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Account.AutoDisableMemoryOnImport || !cfg.Account.RemoveConversation {
+		t.Fatal("defaults must survive unrelated settings update")
+	}
+	if _, err := cfg.Update(map[string]any{"auto_disable_memory_on_import": false}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Account.AutoDisableMemoryOnImport {
+		t.Fatal("explicit false must be honored")
+	}
 }
 
 func TestLoadBind(t *testing.T) {
