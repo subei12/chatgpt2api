@@ -15,9 +15,9 @@ const maxActiveTasks = 10
 var ErrTooManyTasks = errors.New("进行中的任务太多了，请等一部分完成后再提交")
 
 type TaskService struct {
-	repo     *repository.Repository
-	ai       *AIService
-	config   *config.Config
+	repo   *repository.Repository
+	ai     *AIService
+	config *config.Config
 }
 
 func NewTaskService(repo *repository.Repository, ai *AIService, config *config.Config) *TaskService {
@@ -107,7 +107,11 @@ func (s *TaskService) runImage(identity Identity, task repository.Task, request 
 	}
 	output := make([]repository.TaskResult, 0, len(results))
 	for index, result := range results {
-		output = append(output, repository.TaskResult{TaskID: task.ID, Position: index, Type: "image", Name: "image-" + strconv.Itoa(index+1) + ".png", URL: result.URL, RevisedPrompt: result.RevisedPrompt, ContentType: "image/png"})
+		contentType := result.ContentType
+		if contentType == "" {
+			contentType = "image/png"
+		}
+		output = append(output, repository.TaskResult{TaskID: task.ID, Position: index, Type: "image", Name: "image-" + strconv.Itoa(index+1) + imageExtensionForFormat(result.OutputFormat, contentType), URL: result.URL, RevisedPrompt: result.RevisedPrompt, ContentType: contentType})
 	}
 	s.repo.ReplaceTaskResults(ctx, task.ID, output)
 	task.InputTokens, task.OutputTokens, task.TotalTokens = imageTaskUsage(request, results)
@@ -125,4 +129,3 @@ func title(value string) string {
 	}
 	return value
 }
-

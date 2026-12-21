@@ -473,10 +473,19 @@ func (h *AIHandler) messages(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": id, "type": "message", "role": "assistant", "content": content, "model": model, "stop_reason": stop, "stop_sequence": nil, "usage": gin.H{"input_tokens": service.CountMessageTokens(messages, model), "output_tokens": service.CountTextTokens(text, model)}})
 }
 
+// imageParamError 构造 OpenAI 形状的参数错误，生图接口的解析/校验错误都走它。
+func imageParamError(param any, message string) *service.ImageError {
+	return &service.ImageError{Err: errors.New(message), Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "invalid_value", Param: param}
+}
+
 func (h *AIHandler) images(c *gin.Context) {
 	request, err := parseImageRequestWithResolver(c, h.resolver)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		var imageErr *service.ImageError
+		if !errors.As(err, &imageErr) {
+			err = imageParamError(nil, err.Error())
+		}
+		writeImageError(c, err)
 		return
 	}
 	summary := "文生图"
@@ -499,7 +508,26 @@ func (h *AIHandler) images(c *gin.Context) {
 		}
 		data = append(data, item)
 	}
-	response := gin.H{"created": time.Now().Unix(), "data": data, "usage": service.ImageUsage(request, results)}
+	outputFormat, size := request.OutputFormat, request.Size
+	if len(results) > 0 {
+		if results[0].OutputFormat != "" {
+			outputFormat = results[0].OutputFormat
+		}
+		if results[0].Size != "" {
+			size = results[0].Size
+		}
+	}
+	if outputFormat == "" {
+		outputFormat = "png"
+	}
+	if size == "" {
+		size = "auto"
+	}
+	quality := request.Quality
+	if quality == "" {
+		quality = "auto"
+	}
+	response := gin.H{"created": time.Now().Unix(), "data": data, "output_format": outputFormat, "quality": quality, "size": size, "usage": service.ImageUsage(request, results)}
 	if request.Stream {
 		startSSE(c)
 		response["object"] = "image.generation.result"
@@ -525,12 +553,15 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		result.Prompt, result.Model, result.Size, result.Quality, result.ResponseFormat = c.PostForm("prompt"), c.DefaultPostForm("model", result.Model), c.PostForm("size"), c.DefaultPostForm("quality", result.Quality), c.DefaultPostForm("response_format", result.ResponseFormat)
 		count, err := strconv.Atoi(c.DefaultPostForm("n", "1"))
 		if err != nil {
-			return result, errors.New("n must be an integer")
+			return result, imageParamError("n", "n must be an integer")
 		}
 		result.Count = count
 		result.Stream, err = strconv.ParseBool(c.DefaultPostForm("stream", "false"))
 		if err != nil {
-			return result, errors.New("stream must be a boolean")
+			return result, imageParamError("stream", "stream must be a boolean")
+		}
+		if err := parseImageOutputForm(c, &result); err != nil {
+			return result, err
 		}
 		if value := c.PostForm("history_id"); value != "" {
 			id, err := strconv.ParseInt(value, 10, 64)
@@ -643,6 +674,9 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		result.TurnID = &id
 	}
 	result.Stream, _ = body["stream"].(bool)
+	if err := parseImageOutputJSON(body, &result); err != nil {
+		return result, err
+	}
 	for _, key := range []string{"images", "image", "image_url"} {
 		for _, reference := range imageReferences(body[key]) {
 			image, err := decodeImageForContext(c, reference, resolver)
@@ -661,15 +695,74 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 	}
 	return validateImageRequest(c, result)
 }
+
+// parseImageOutputForm 解析 multipart 的 output_format 与 GIF 参数。
+func parseImageOutputForm(c *gin.Context, result *service.ImageRequest) error {
+	format, err := service.NormalizeOutputFormat(c.PostForm("output_format"))
+	if err != nil {
+		return err
+	}
+	result.OutputFormat = format
+	if result.FrameCount, _, err = service.ParseGIFInt(c.PostForm("frame_count"), "frame_count", service.MinGIFrameCount, service.MaxGIFrameCount); err != nil {
+		return err
+	}
+	if result.FrameDurationMs, _, err = service.ParseGIFInt(c.PostForm("frame_duration_ms"), "frame_duration_ms", service.MinGIFrameDurationMs, service.MaxGIFrameDurationMs); err != nil {
+		return err
+	}
+	if result.PartialImages, _, err = service.ParseGIFInt(c.PostForm("partial_images"), "partial_images", 0, 3); err != nil {
+		return err
+	}
+	if value, ok, err := service.ParseGIFInt(c.PostForm("output_compression"), "output_compression", 0, 100); err != nil {
+		return err
+	} else if ok {
+		result.OutputCompression = &value
+	}
+	return nil
+}
+
+// parseImageOutputJSON 解析 JSON 的 output_format 与 GIF 参数。
+func parseImageOutputJSON(body map[string]any, result *service.ImageRequest) error {
+	if raw, present := body["output_format"]; present && raw != nil {
+		value, ok := raw.(string)
+		if !ok {
+			return imageParamError("output_format", "'output_format' must be a string")
+		}
+		format, err := service.NormalizeOutputFormat(value)
+		if err != nil {
+			return err
+		}
+		result.OutputFormat = format
+	}
+	var err error
+	if result.FrameCount, _, err = service.ParseGIFInt(body["frame_count"], "frame_count", service.MinGIFrameCount, service.MaxGIFrameCount); err != nil {
+		return err
+	}
+	if result.FrameDurationMs, _, err = service.ParseGIFInt(body["frame_duration_ms"], "frame_duration_ms", service.MinGIFrameDurationMs, service.MaxGIFrameDurationMs); err != nil {
+		return err
+	}
+	if result.PartialImages, _, err = service.ParseGIFInt(body["partial_images"], "partial_images", 0, 3); err != nil {
+		return err
+	}
+	if value, ok, err := service.ParseGIFInt(body["output_compression"], "output_compression", 0, 100); err != nil {
+		return err
+	} else if ok {
+		result.OutputCompression = &value
+	}
+	return nil
+}
+
 func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.ImageRequest, error) {
 	if result.Prompt == "" {
-		return result, errors.New("prompt is required")
+		return result, imageParamError("prompt", "prompt is required")
 	}
 	if result.Count < 1 || result.Count > 4 {
-		return result, errors.New("n must be between 1 and 4")
+		return result, imageParamError("n", "n must be between 1 and 4")
 	}
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") && len(result.Images) == 0 {
-		return result, errors.New("image file or image_url is required")
+		return result, imageParamError("image", "image file or image_url is required")
+	}
+	if err := service.ValidateImageOutputRequest(result); err != nil {
+		return result, err
 	}
 	return result, nil
 }

@@ -59,7 +59,22 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 	if body.Quality == "" {
 		body.Quality = "auto"
 	}
-	item, err := h.service.SubmitImage(c.Request.Context(), identity(c), service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}, body.HistoryID, body.TurnID, "image_generation")
+	request := service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}
+	if err := parseImageOutputJSON(map[string]any{
+		"output_format":      body.OutputFormat,
+		"frame_count":        body.FrameCount,
+		"frame_duration_ms":  body.FrameDurationMs,
+		"partial_images":     body.PartialImages,
+		"output_compression": body.OutputCompression,
+	}, &request); err != nil {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	if err := service.ValidateImageOutputRequest(request); err != nil {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	item, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, body.HistoryID, body.TurnID, "image_generation")
 	writeTask(c, item, err)
 }
 func (h *TaskHandler) imageEdit(c *gin.Context) {
@@ -105,4 +120,11 @@ type ImageGenerationRequest struct {
 	Count     int    `json:"n"`
 	Size      string `json:"size"`
 	Quality   string `json:"quality"`
+	// GIF 参数用 any 承接，与 /v1/images/* 共用同一套解析与校验
+	// （兼容数字与字符串两种传法，错误带 param）。
+	OutputFormat      any `json:"output_format"`
+	FrameCount        any `json:"frame_count"`
+	FrameDurationMs   any `json:"frame_duration_ms"`
+	PartialImages     any `json:"partial_images"`
+	OutputCompression any `json:"output_compression"`
 }

@@ -52,19 +52,32 @@ type ImageRequest struct {
 	ResponseFormat string
 	BaseURL        string
 	Stream         bool
-	HistoryID      *int64
-	TurnID         *int64
-	Images         [][]byte
-	ImageNames     []string
-	ImageMIMEs     []string
-	Masks          [][]byte
-	MaskNames      []string
-	MaskMIMEs      []string
+	// OutputFormat 为空或 "png" 表示静态图，"gif" 表示动图（仅 Web 线路）。
+	OutputFormat string
+	// FrameCount / FrameDurationMs 仅 GIF 时有效，0 表示未传（用默认值）。
+	FrameCount      int
+	FrameDurationMs int
+	// PartialImages / OutputCompression 仅用于校验：GIF 时传了直接拒绝。
+	PartialImages     int
+	OutputCompression *int
+	HistoryID         *int64
+	TurnID            *int64
+	Images            [][]byte
+	ImageNames        []string
+	ImageMIMEs        []string
+	Masks             [][]byte
+	MaskNames         []string
+	MaskMIMEs         []string
 }
 type ImageResult struct {
 	B64           string
 	URL           string
 	RevisedPrompt string
+	// ContentType / OutputFormat / Size 是上游实际返回的格式与尺寸
+	// （按魔数嗅探），可能与请求不同，如请求 png 上游自发回 GIF。
+	ContentType  string
+	OutputFormat string
+	Size         string
 }
 type ImageError struct {
 	Err            error
@@ -271,7 +284,12 @@ func (s *AIService) StoreProtocol(key string, stream bool, value any) {
 // generateImage 选一个账号生成一张图；accountSwitched 表示因账号限流/上传429/401需切换其他账号，retryable 表示换号重试可能成功。
 func (s *AIService) generateImage(ctx context.Context, request ImageRequest, callLog *CallLog, index int, excludedIDs []int64) (ImageResult, int64, bool, bool, error) {
 	needUpload := len(request.Images) > 0
-	lease, err := s.accounts.AcquireImageLease(ctx, callLog.identity.Routes, callLog.identity.Plans, needUpload, excludedIDs)
+	routes := callLog.identity.Routes
+	if request.IsGIF() {
+		// GIF 只能走 Web 线路：Codex 工具写死 output_format=png。
+		routes = []string{"web"}
+	}
+	lease, err := s.accounts.AcquireImageLease(ctx, routes, callLog.identity.Plans, needUpload, excludedIDs)
 	if err != nil {
 		imageErr := newImageError(err)
 		if imageErr.Code == "no_authorized_image_account" {
@@ -290,11 +308,18 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		s.accounts.FinishImageLease(context.Background(), lease, outcome)
 	}()
 
-	codex := lease.IsCodex && slices.Contains(callLog.identity.Routes, "codex")
+	codex := lease.IsCodex && slices.Contains(routes, "codex")
 	email := lease.Email
 	activeToken := lease.AccessToken
 	callLog.Update(map[string]any{"account_email": email})
 	callLog.Add("已选择上游账号", map[string]any{"account_email": email, "position": index})
+	if request.IsGIF() && codex {
+		// 选号已把 routes 过滤为 web，正常不可达；留守卫防静默降级成 PNG。
+		outcome = repository.ImageOutcome{Kind: repository.ImageOutcomeReleaseOnly}
+		imageErr := invalidParamError("output_format", "GIF output is not supported on the codex route")
+		imageErr.AccountEmail = email
+		return ImageResult{}, lease.AccountID, false, false, imageErr
+	}
 
 	var data []byte
 	conversationID := ""
@@ -371,7 +396,7 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		callLog.Add("Codex 图片生成完成", map[string]any{"position": index})
 	} else {
 		buildMessage := func() map[string]any {
-			content := []any{map[string]any{"type": "text", "text": imagePrompt(request.Prompt, request.Size, request.Quality)}}
+			content := []any{map[string]any{"type": "text", "text": imagePrompt(request.Prompt, request.Size, request.Quality, request.OutputFormat, request.FrameCount, request.FrameDurationMs)}}
 			for imageIndex, image := range request.Images {
 				content = append(content, map[string]any{"type": "image", "data": image, "name": imageValue(request.ImageNames, imageIndex, "image.png"), "mime": imageValue(request.ImageMIMEs, imageIndex, "image/png")})
 			}
@@ -504,6 +529,34 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		imageErr.ConversationID, imageErr.AccountEmail = conversationID, email
 		return ImageResult{}, lease.AccountID, false, conversationID == "" && imageRetryable(imageErr), imageErr
 	}
+	if request.IsGIF() {
+		// 上游其实成功出图了，只是格式/帧数不符：记成功不冷却账号，
+		// 由 Images() 换号重试一次，仍不符返回 502，不拿静态图冒充。
+		wantFrames := request.FrameCount
+		if wantFrames == 0 {
+			wantFrames = DefaultGIFrameCount
+		}
+		durationMs := request.FrameDurationMs
+		if durationMs == 0 {
+			durationMs = DefaultGIFrameDurationMs
+		}
+		if !IsGIFBytes(data) {
+			deleteConversation()
+			outcome = repository.ImageOutcome{Kind: repository.ImageOutcomeSuccess}
+			callLog.Add("上游未返回 GIF", map[string]any{"position": index, "actual_format": ImageFormatName(data)})
+			imageErr := &ImageError{Err: fmt.Errorf("upstream did not return a GIF image (got %s)", ImageFormatName(data)), Status: http.StatusBadGateway, Type: "server_error", Code: ErrCodeGIFFormatMismatch, ConversationID: conversationID, AccountEmail: email}
+			return ImageResult{}, lease.AccountID, true, true, imageErr
+		}
+		frames, frameErr := GIFFrameCount(data)
+		if frameErr != nil || frames != wantFrames {
+			deleteConversation()
+			outcome = repository.ImageOutcome{Kind: repository.ImageOutcomeSuccess}
+			callLog.Add("上游 GIF 帧数不符", map[string]any{"position": index, "want_frames": wantFrames, "actual_frames": frames})
+			imageErr := &ImageError{Err: fmt.Errorf("upstream GIF frame count mismatch: want %d, got %d", wantFrames, frames), Status: http.StatusBadGateway, Type: "server_error", Code: ErrCodeGIFFrameCountMismatch, ConversationID: conversationID, AccountEmail: email}
+			return ImageResult{}, lease.AccountID, true, true, imageErr
+		}
+		data = RewriteGIFDelay(data, durationMs)
+	}
 	// 图片字节已下载到本地，上游会话不再需要，删掉防污染。
 	deleteConversation()
 	stored, err := s.images.Save(ctx, data, request.BaseURL, request.Prompt)
@@ -512,7 +565,15 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		imageErr.ConversationID, imageErr.AccountEmail = conversationID, email
 		return ImageResult{}, lease.AccountID, false, false, imageErr
 	}
-	result := ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, RevisedPrompt: request.Prompt}
+	_, contentType := DetectImageFormat(data)
+	if stored.ContentType != "" {
+		contentType = stored.ContentType
+	}
+	actualSize := ""
+	if width, height := imageSize(data); width != nil && height != nil {
+		actualSize = fmt.Sprintf("%dx%d", *width, *height)
+	}
+	result := ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, RevisedPrompt: request.Prompt, ContentType: contentType, OutputFormat: ImageFormatName(data), Size: actualSize}
 	callLog.Add("图片已保存", map[string]any{"position": index, "url": stored.URL})
 	outcome = repository.ImageOutcome{Kind: repository.ImageOutcomeSuccess}
 	return result, lease.AccountID, false, false, nil
@@ -522,15 +583,42 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 	if request.Model == "" || request.Model == "auto" {
 		request.Model = s.config.ImageModelName
 	}
+	format, formatErr := NormalizeOutputFormat(request.OutputFormat)
+	if formatErr != nil {
+		callLog.Save("调用失败", "failed", map[string]any{"error": formatErr.Error()})
+		return nil, formatErr
+	}
+	request.OutputFormat = format
+	if err := ValidateImageOutputRequest(request); err != nil {
+		callLog.Save("调用失败", "failed", map[string]any{"error": err.Error()})
+		return nil, err
+	}
 	if !s.IsImageModel(request.Model) {
-		err := newImageError(fmt.Errorf("unsupported image model, supported models: %s", s.config.ImageModelName))
+		err := invalidParamError("model", "unsupported image model, supported models: %s, gpt-image-2.6-flare, gpt-image-2.6-sunburst", s.config.ImageModelName)
 		callLog.Save("调用失败", "failed", map[string]any{"error": err.Error()})
 		return nil, err
 	}
 	if request.Count < 1 || request.Count > 4 {
-		err := errors.New("n must be between 1 and 4")
+		err := invalidParamError("n", "n must be between 1 and 4")
 		callLog.Save("调用失败", "failed", map[string]any{"error": err.Error()})
 		return nil, err
+	}
+	if request.IsGIF() {
+		if routes := callLog.identity.Routes; len(routes) > 0 && !slices.Contains(routes, "web") {
+			err := invalidParamError("output_format", "GIF output requires the web route, this API key only allows: %s", strings.Join(routes, ","))
+			callLog.Save("调用失败", "failed", map[string]any{"error": err.Error()})
+			return nil, err
+		}
+		if request.FrameCount == 0 {
+			request.FrameCount = DefaultGIFrameCount
+		}
+		if request.FrameDurationMs == 0 {
+			request.FrameDurationMs = DefaultGIFrameDurationMs
+		}
+		if normalized := normalizeGIFSize(request.Size); normalized != request.Size {
+			callLog.Add("GIF 尺寸已按宽高比缩至 512 长边", map[string]any{"requested_size": request.Size, "effective_size": normalized})
+			request.Size = normalized
+		}
 	}
 	if s.config.BaseURL != "" {
 		request.BaseURL = s.config.BaseURL
@@ -547,6 +635,7 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 			excludedSet := map[int64]bool{}
 			accountSwitches := 0
 			transientAttempts := 0
+			gifMismatchRetries := 0
 			maxAccountSwitches := max(10, s.config.Image.AccountRetries+1)
 			var lastLimitErr *ImageError
 			for {
@@ -562,6 +651,17 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 				var ie *ImageError
 				if errors.As(err, &ie) && ie.Status == http.StatusTooManyRequests {
 					lastLimitErr = ie
+				}
+				if isGIFMismatchError(err) {
+					// GIF 格式/帧数不符只换号重试一次，避免反复耗额度；
+					// 账号已加入 excludedIDs，下一次必然换号。
+					if gifMismatchRetries >= 1 || ctx.Err() != nil {
+						errs <- err
+						return
+					}
+					gifMismatchRetries++
+					callLog.Add("GIF 格式或帧数不符，换号重试", map[string]any{"position": index, "attempt": gifMismatchRetries, "error": err.Error()})
+					continue
 				}
 				if !retryable || ctx.Err() != nil {
 					if ie != nil && ie.Code == "insufficient_quota" && ie.RetryAfter == 0 && lastLimitErr != nil && lastLimitErr.RetryAfter > 0 {
@@ -607,7 +707,11 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 	return results, nil
 }
 
-func (s *AIService) IsImageModel(model string) bool { return model == s.config.ImageModelName }
+// IsImageModel 接受配置的生图模型名，以及 gpt-image-2.6 / -flare /
+// -sunburst 三个别名（裸名是自有别名，后两个与 OpenAI 官方一致）。
+func (s *AIService) IsImageModel(model string) bool {
+	return model == s.config.ImageModelName || IsGIFModel(model)
+}
 
 func newImageError(err error) *ImageError {
 	var imageErr *ImageError
@@ -678,17 +782,22 @@ func applyMasks(images [][]byte, masks [][]byte) [][]byte {
 	return result
 }
 
-// imagePrompt 现在只把质量提示写进正文；尺寸改由 message.metadata.image_generation_settings
-// 的 aspect_ratio 表达，避免把 "2048x2048" 这类客户端参数直接塞给模型。
-func imagePrompt(prompt string, size string, quality string) string {
+// imagePrompt 把质量提示与 GIF 指令写进正文；尺寸改由
+// message.metadata.image_generation_settings 的 aspect_ratio 表达，
+// 避免把 "2048x2048" 这类客户端参数直接塞给模型。GIF 的格式/帧数/
+// 帧间隔在网页端没有结构化参数，只能靠提示词后缀表达。
+func imagePrompt(prompt string, size string, quality string, outputFormat string, frameCount, frameDurationMs int) string {
 	hints := []string{}
 	if quality != "" && quality != "auto" {
 		hints = append(hints, "输出图片质量为 "+quality+"。")
 	}
+	if suffix := gifPromptSuffix(outputFormat, frameCount, frameDurationMs); suffix != "" {
+		hints = append(hints, suffix)
+	}
 	if len(hints) == 0 {
 		return prompt
 	}
-	return prompt + "\n\n" + strings.Join(hints, "")
+	return prompt + "\n\n" + strings.Join(hints, "\n")
 }
 
 // imageGenerationSettings 把尺寸换算成网页端支持的宽高比枚举。
