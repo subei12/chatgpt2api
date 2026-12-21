@@ -66,11 +66,11 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 		"frame_duration_ms":  body.FrameDurationMs,
 		"partial_images":     body.PartialImages,
 		"output_compression": body.OutputCompression,
-	}, &request); err != nil {
+	}, &request, h.resolver.gifMaxFrameCount()); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	if err := service.ValidateImageOutputRequest(request); err != nil {
+	if err := service.ValidateImageOutputRequest(request, h.resolver.gifMaxFrameCount()); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}

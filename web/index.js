@@ -2953,7 +2953,7 @@ Alpine.data("logs", () => {
 const SETTING_TABS = [
   { key: "global", label: "全局设置", fields: ["image_model_name", "default_upstream_model_name", "default_thinking_effort", "image_codex_model", "image_codex_image_model", "global_system_prompt"] },
   { key: "account", label: "账号维护", fields: ["refresh_account_interval_minute", "auto_remove_invalid_accounts", "auto_disable_memory_on_import"] },
-  { key: "image", label: "图片生成", fields: ["base_url", "image_retention_days", "image_poll_timeout_secs", "image_account_concurrency", "image_account_retries", "image_account_daily_limit", "remove_conversation_after_result"] },
+  { key: "image", label: "图片生成", fields: ["base_url", "image_retention_days", "image_poll_timeout_secs", "image_account_concurrency", "image_account_retries", "image_account_daily_limit", "image_gif_max_frame_count", "remove_conversation_after_result"] },
   { key: "storage", label: "图片存储", fields: ["image_storage"] },
   { key: "proxy", label: "网络代理", fields: ["proxy"] },
   { key: "clearance", label: "FlareSolverr", fields: ["proxy_runtime"] },
@@ -2978,6 +2978,7 @@ Alpine.data("settings", () => ({
     { key: "image_account_concurrency", label: "单账号图片并发", desc: "同一账号同时进行的图片任务数量上限。", unit: "个" },
     { key: "image_account_retries", label: "失败换号重试", desc: "生图失败（内容违规除外）时更换账号重试的次数，0 为不重试。", unit: "次" },
     { key: "image_account_daily_limit", label: "单号每日生图软上限", desc: "按北京时间自然日统计的保护上限，0 表示不限制（推荐，由上游真实反馈动态冷却）。", unit: "张" },
+    { key: "image_gif_max_frame_count", label: "GIF 最高帧数", desc: "默认帧数 9。官方上限 16，Web 上游可更高（如 24/32），但帧数越多单帧尺寸越小。", unit: "帧" },
   ],
   clearanceNumbers: [
     { key: "timeout_sec", label: "获取超时", desc: "单次获取通行凭证允许等待的最长时间。" },

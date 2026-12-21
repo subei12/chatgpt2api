@@ -88,7 +88,7 @@ func TestValidateImageOutputRequest(t *testing.T) {
 		{Model: "gpt-image-2.6"},
 	}
 	for _, request := range valid {
-		if err := ValidateImageOutputRequest(request); err != nil {
+		if err := ValidateImageOutputRequest(request, 0); err != nil {
 			t.Fatalf("ValidateImageOutputRequest(%+v) = %v", request, err)
 		}
 	}
@@ -107,10 +107,28 @@ func TestValidateImageOutputRequest(t *testing.T) {
 		{ImageRequest{Model: "gpt-image-2.6", OutputFormat: "webp"}, "output_format"},
 	}
 	for _, test := range invalid {
-		err := ValidateImageOutputRequest(test.request)
+		err := ValidateImageOutputRequest(test.request, 0)
 		var imageErr *ImageError
 		if !errors.As(err, &imageErr) || imageErr.Param != test.param || imageErr.Status != 400 || imageErr.Type != "invalid_request_error" {
 			t.Fatalf("ValidateImageOutputRequest(%+v) = %v, want 400 param=%s", test.request, err, test.param)
+		}
+	}
+}
+
+func TestValidateImageOutputRequestConfiguredMaxFrameCount(t *testing.T) {
+	request := ImageRequest{Model: "gpt-image-2.6", OutputFormat: "gif", FrameCount: 24, FrameDurationMs: 100}
+	if err := ValidateImageOutputRequest(request, 0); err == nil {
+		t.Fatal("frame_count=24 with default max 16 should be rejected")
+	}
+	if err := ValidateImageOutputRequest(request, 24); err != nil {
+		t.Fatalf("frame_count=24 with configured max 24 = %v", err)
+	}
+	if err := ValidateImageOutputRequest(request, 32); err != nil {
+		t.Fatalf("frame_count=24 with configured max 32 = %v", err)
+	}
+	for configured, want := range map[int]int{0: 16, 1: 16, -5: 16, 16: 16, 24: 24, 9999: 256} {
+		if got := EffectiveGIFMaxFrameCount(configured); got != want {
+			t.Fatalf("EffectiveGIFMaxFrameCount(%d) = %d, want %d", configured, got, want)
 		}
 	}
 }

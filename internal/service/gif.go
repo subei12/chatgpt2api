@@ -34,7 +34,9 @@ func IsGIFModel(model string) bool {
 	return gifModels[strings.ToLower(strings.TrimSpace(model))]
 }
 
-// GIF 参数范围与默认值，与 OpenAI Images API 一致。
+// GIF 参数范围与默认值，默认与 OpenAI Images API 一致。
+// 最高帧数可通过配置 image.gif_max_frame_count 调高（Web 上游实测
+// 支持超过 16 帧，但帧数越多单帧尺寸越小）；默认帧数仍为 9。
 const (
 	DefaultGIFrameCount      = 9
 	DefaultGIFrameDurationMs = 200
@@ -111,9 +113,23 @@ func ParseGIFInt(value any, field string, min, max int) (int, bool, error) {
 	return n, true, nil
 }
 
+// EffectiveGIFMaxFrameCount 把配置的 GIF 最高帧数归一化：
+// 未配置或小于最小帧数时用官方上限 16，超过 256 时封顶防误填。
+func EffectiveGIFMaxFrameCount(configured int) int {
+	if configured < MinGIFrameCount {
+		return MaxGIFrameCount
+	}
+	if configured > 256 {
+		return 256
+	}
+	return configured
+}
+
 // ValidateImageOutputRequest 校验 output_format 及 GIF 相关参数组合。
+// maxFrameCount 为配置的 GIF 最高帧数（<=0 时用官方上限 16）。
 // model 可为 "" 或 "auto"（尚未归一化时放行，Images() 归一化后会再校验）。
-func ValidateImageOutputRequest(request ImageRequest) error {
+func ValidateImageOutputRequest(request ImageRequest, maxFrameCount int) error {
+	maxFrameCount = EffectiveGIFMaxFrameCount(maxFrameCount)
 	format, err := NormalizeOutputFormat(request.OutputFormat)
 	if err != nil {
 		return err
@@ -122,8 +138,8 @@ func ValidateImageOutputRequest(request ImageRequest) error {
 		if format != "gif" {
 			return invalidParamError("frame_count", "'frame_count' is only supported when 'output_format' is 'gif'")
 		}
-		if request.FrameCount < MinGIFrameCount || request.FrameCount > MaxGIFrameCount {
-			return invalidParamError("frame_count", "'frame_count' must be between %d and %d", MinGIFrameCount, MaxGIFrameCount)
+		if request.FrameCount < MinGIFrameCount || request.FrameCount > maxFrameCount {
+			return invalidParamError("frame_count", "'frame_count' must be between %d and %d", MinGIFrameCount, maxFrameCount)
 		}
 	}
 	if request.FrameDurationMs != 0 {

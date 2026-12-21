@@ -579,6 +579,14 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 	return result, lease.AccountID, false, false, nil
 }
 
+// GIFMaxFrameCount 返回配置的 GIF 最高帧数（默认 16，可调高）。
+func (s *AIService) GIFMaxFrameCount() int {
+	if s == nil || s.config == nil {
+		return MaxGIFrameCount
+	}
+	return EffectiveGIFMaxFrameCount(s.config.Image.GIFMaxFrameCount)
+}
+
 func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *CallLog) ([]ImageResult, error) {
 	if request.Model == "" || request.Model == "auto" {
 		request.Model = s.config.ImageModelName
@@ -589,7 +597,7 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 		return nil, formatErr
 	}
 	request.OutputFormat = format
-	if err := ValidateImageOutputRequest(request); err != nil {
+	if err := ValidateImageOutputRequest(request, s.GIFMaxFrameCount()); err != nil {
 		callLog.Save("调用失败", "failed", map[string]any{"error": err.Error()})
 		return nil, err
 	}

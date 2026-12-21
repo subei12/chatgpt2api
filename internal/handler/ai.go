@@ -560,7 +560,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		if err != nil {
 			return result, imageParamError("stream", "stream must be a boolean")
 		}
-		if err := parseImageOutputForm(c, &result); err != nil {
+		if err := parseImageOutputForm(c, &result, resolver.gifMaxFrameCount()); err != nil {
 			return result, err
 		}
 		if value := c.PostForm("history_id"); value != "" {
@@ -641,7 +641,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 				}
 			}
 		}
-		return validateImageRequest(c, result)
+		return validateImageRequest(c, result, resolver.gifMaxFrameCount())
 	}
 	var body map[string]any
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -674,7 +674,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		result.TurnID = &id
 	}
 	result.Stream, _ = body["stream"].(bool)
-	if err := parseImageOutputJSON(body, &result); err != nil {
+	if err := parseImageOutputJSON(body, &result, resolver.gifMaxFrameCount()); err != nil {
 		return result, err
 	}
 	for _, key := range []string{"images", "image", "image_url"} {
@@ -693,17 +693,17 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		}
 		appendImage(&result.Masks, &result.MaskNames, &result.MaskMIMEs, image)
 	}
-	return validateImageRequest(c, result)
+	return validateImageRequest(c, result, resolver.gifMaxFrameCount())
 }
 
 // parseImageOutputForm 解析 multipart 的 output_format 与 GIF 参数。
-func parseImageOutputForm(c *gin.Context, result *service.ImageRequest) error {
+func parseImageOutputForm(c *gin.Context, result *service.ImageRequest, maxFrameCount int) error {
 	format, err := service.NormalizeOutputFormat(c.PostForm("output_format"))
 	if err != nil {
 		return err
 	}
 	result.OutputFormat = format
-	if result.FrameCount, _, err = service.ParseGIFInt(c.PostForm("frame_count"), "frame_count", service.MinGIFrameCount, service.MaxGIFrameCount); err != nil {
+	if result.FrameCount, _, err = service.ParseGIFInt(c.PostForm("frame_count"), "frame_count", service.MinGIFrameCount, service.EffectiveGIFMaxFrameCount(maxFrameCount)); err != nil {
 		return err
 	}
 	if result.FrameDurationMs, _, err = service.ParseGIFInt(c.PostForm("frame_duration_ms"), "frame_duration_ms", service.MinGIFrameDurationMs, service.MaxGIFrameDurationMs); err != nil {
@@ -721,7 +721,7 @@ func parseImageOutputForm(c *gin.Context, result *service.ImageRequest) error {
 }
 
 // parseImageOutputJSON 解析 JSON 的 output_format 与 GIF 参数。
-func parseImageOutputJSON(body map[string]any, result *service.ImageRequest) error {
+func parseImageOutputJSON(body map[string]any, result *service.ImageRequest, maxFrameCount int) error {
 	if raw, present := body["output_format"]; present && raw != nil {
 		value, ok := raw.(string)
 		if !ok {
@@ -734,7 +734,7 @@ func parseImageOutputJSON(body map[string]any, result *service.ImageRequest) err
 		result.OutputFormat = format
 	}
 	var err error
-	if result.FrameCount, _, err = service.ParseGIFInt(body["frame_count"], "frame_count", service.MinGIFrameCount, service.MaxGIFrameCount); err != nil {
+	if result.FrameCount, _, err = service.ParseGIFInt(body["frame_count"], "frame_count", service.MinGIFrameCount, service.EffectiveGIFMaxFrameCount(maxFrameCount)); err != nil {
 		return err
 	}
 	if result.FrameDurationMs, _, err = service.ParseGIFInt(body["frame_duration_ms"], "frame_duration_ms", service.MinGIFrameDurationMs, service.MaxGIFrameDurationMs); err != nil {
@@ -751,7 +751,7 @@ func parseImageOutputJSON(body map[string]any, result *service.ImageRequest) err
 	return nil
 }
 
-func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.ImageRequest, error) {
+func validateImageRequest(c *gin.Context, result service.ImageRequest, maxFrameCount int) (service.ImageRequest, error) {
 	if result.Prompt == "" {
 		return result, imageParamError("prompt", "prompt is required")
 	}
@@ -761,7 +761,7 @@ func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") && len(result.Images) == 0 {
 		return result, imageParamError("image", "image file or image_url is required")
 	}
-	if err := service.ValidateImageOutputRequest(result); err != nil {
+	if err := service.ValidateImageOutputRequest(result, maxFrameCount); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -947,6 +947,14 @@ type localImageResolver struct {
 	uploads *service.UploadService
 	images  *service.ImageService
 	config  *config.Config
+}
+
+// gifMaxFrameCount 返回配置的 GIF 最高帧数，resolver 为空时用官方上限 16。
+func (r *localImageResolver) gifMaxFrameCount() int {
+	if r == nil || r.config == nil {
+		return service.MaxGIFrameCount
+	}
+	return service.EffectiveGIFMaxFrameCount(r.config.Image.GIFMaxFrameCount)
 }
 
 func newLocalImageResolver(uploads *service.UploadService, images *service.ImageService, cfg *config.Config) *localImageResolver {

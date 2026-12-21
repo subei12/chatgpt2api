@@ -83,6 +83,9 @@ image:
   codex_image_model: gpt-image-2.6
   # 图片本地剩余容量不足下的阈值（MB）
   min_free_mb: 500
+  # GIF 最高帧数（默认帧数 9；官方上限 16，Web 上游可更高，
+  # 但帧数越多单帧尺寸越小、耗时越长，按需调高如 24/32）
+  gif_max_frame_count: 16
   # 图片存储配置
   storage:
     # 是否启用图片二次落地
