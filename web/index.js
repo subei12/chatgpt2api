@@ -915,6 +915,7 @@ Alpine.data("chat", () => {
     get quotaLabel() {
       if (this.todayImages === null) return "今日生图 —";
       if (this.dailyLimit > 0 && this.quota !== null) return `今日 ${fmtNumber(this.todayImages)} · 剩 ${fmtNumber(this.quota)}`;
+      if (this.quota !== null) return `今日 ${fmtNumber(this.todayImages)} · 剩约 ${fmtNumber(this.quota)}`;
       return `今日生图 ${fmtNumber(this.todayImages)}`;
     },
 
@@ -1796,11 +1797,11 @@ Alpine.data("accounts", () => {
     },
 
     get metrics() {
-      const { total, active, limited, abnormal, disabled, inflight, today_images = 0, daily_limit = 0 } = this.summary;
+      const { total, active, limited, abnormal, disabled, inflight, today_images = 0, daily_limit = 0, quota = 0 } = this.summary;
       return [
         { label: "账号总数", icon: "users-round", value: total, meta: `禁用 ${disabled}` },
         { label: "可用账号", icon: "circle-check", value: active, meta: `冷却/受限 ${limited} · 异常 ${abnormal}` },
-        { label: "今日生图", icon: "coins", value: today_images, meta: daily_limit > 0 ? `单号软上限 ${daily_limit} 张/日` : "不限张数 · 动态冷却" },
+        { label: "今日生图", icon: "coins", value: today_images, meta: daily_limit > 0 ? `单号软上限 ${daily_limit} 张/日 · 剩 ${fmtNumber(quota)} 张` : `动态冷却 · 剩约 ${fmtNumber(quota)} 张（上游参考）` },
         { label: "进行中", icon: "activity", value: inflight, meta: "正在生成的图片" },
       ];
     },
