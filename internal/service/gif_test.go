@@ -331,3 +331,24 @@ func TestImagesGIFRouteAndModelValidation(t *testing.T) {
 		t.Fatalf("codex-only gif error = %v, want param=output_format", err)
 	}
 }
+
+func TestImageGenerationSettingsAspectRatios(t *testing.T) {
+	cases := map[string]string{
+		"1024x1024": "1:1",
+		"1536x1024": "3:2",
+		"1024x1536": "2:3",
+		"1365x1024": "4:3",
+		"1024x1365": "3:4",
+		"1920x1088": "16:9",
+		"1088x1920": "9:16",
+	}
+	for size, want := range cases {
+		settings := imageGenerationSettings(size)
+		if settings == nil || settings["aspect_ratio"] != want {
+			t.Fatalf("size %s: got %v, want aspect_ratio %s", size, settings, want)
+		}
+	}
+	if imageGenerationSettings("auto") != nil {
+		t.Fatal("auto size should not set aspect_ratio")
+	}
+}

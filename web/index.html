@@ -1278,7 +1278,7 @@
                 </div>
                 <p class="gallery-prompt copyable" x-show="item.prompt" :title="item.prompt" x-text="item.prompt" @click="$copy(item.prompt)"></p>
                 <div class="row gallery-card-foot">
-                  <span class="grow truncate text-xs text-muted num" x-text="item.created_at"></span>
+                  <span class="grow truncate text-xs text-muted num" x-text="$time(item.created_at)"></span>
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" x-show="item.prompt" data-tip="复制提示词" aria-label="复制提示词" @click="$copy(item.prompt)"><ui-icon name="copy" class="icon-sm"></ui-icon></button>
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" data-tip="下载" aria-label="下载" :disabled="Boolean(busy)" @click="download(item)"><ui-icon name="download" class="icon-sm"></ui-icon></button>
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" data-tip="复制地址" aria-label="复制地址" @click="$copy(item.url)"><ui-icon name="link-2" class="icon-sm"></ui-icon></button>
@@ -1313,7 +1313,7 @@
                       </div>
                       <span class="text-subtle" x-show="!item.prompt">—</span>
                     </td>
-                    <td class="num text-muted nowrap" x-text="item.created_at"></td>
+                    <td class="num text-muted nowrap" x-text="$time(item.created_at)"></td>
                     <td class="num nowrap" x-text="item.width && item.height ? item.width + ' × ' + item.height : '—'"></td>
                     <td class="num nowrap" x-text="$bytes(item.size)"></td>
                     <td class="col-actions">

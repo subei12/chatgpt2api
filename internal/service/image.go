@@ -230,7 +230,7 @@ func (s *ImageService) List(ctx context.Context, baseURL string, query string, s
 		if public != "" {
 			imageURL = strings.TrimSuffix(public, "/") + "/" + item.Path
 		}
-		result = append(result, map[string]any{"rel": item.Path, "path": item.Path, "kind": item.Kind, "name": item.Name, "date": item.Date, "size": item.Size, "content_type": item.ContentType, "storage": item.Storage, "local": item.Local, "webdav": item.WebDAV, "remote_url": item.RemoteURL, "prompt": item.Prompt, "width": item.Width, "height": item.Height, "created_at": item.CreatedAt, "url": imageURL, "thumbnail_url": strings.TrimSuffix(apiBase, "/") + "/image-thumbnails/" + item.Path})
+		result = append(result, map[string]any{"rel": item.Path, "path": item.Path, "kind": item.Kind, "name": item.Name, "date": item.Date, "size": item.Size, "content_type": item.ContentType, "storage": item.Storage, "local": item.Local, "webdav": item.WebDAV, "remote_url": item.RemoteURL, "prompt": item.Prompt, "width": item.Width, "height": item.Height, "created_at": imageCreatedAtRFC3339(item.CreatedAt), "url": imageURL, "thumbnail_url": strings.TrimSuffix(apiBase, "/") + "/image-thumbnails/" + item.Path})
 	}
 	return result, nil
 }
@@ -640,6 +640,18 @@ func ContentType(path string) string {
 	value := mime.TypeByExtension(filepath.Ext(path))
 	if value == "" {
 		return "application/octet-stream"
+	}
+	return value
+}
+
+// imageCreatedAtRFC3339 把库里无时区的时间字符串（服务端本地时间）
+// 转成带时区的 RFC3339，前端才能像日志页一样按浏览器时区换算显示。
+func imageCreatedAtRFC3339(value string) string {
+	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
+		return parsed.Format(time.RFC3339)
+	}
+	if parsed, err := time.ParseInLocation("2006-01-02 15:04:05", value, time.Local); err == nil {
+		return parsed.Format(time.RFC3339)
 	}
 	return value
 }

@@ -823,7 +823,7 @@ func imageGenerationSettings(size string) map[string]any {
 	options := []struct {
 		label string
 		value float64
-	}{{"1:1", 1}, {"4:3", 4.0 / 3}, {"3:4", 3.0 / 4}, {"16:9", 16.0 / 9}, {"9:16", 9.0 / 16}}
+	}{{"1:1", 1}, {"3:2", 3.0 / 2}, {"2:3", 2.0 / 3}, {"4:3", 4.0 / 3}, {"3:4", 3.0 / 4}, {"16:9", 16.0 / 9}, {"9:16", 9.0 / 16}}
 	best, bestDiff := "", math.MaxFloat64
 	for _, option := range options {
 		diff := math.Abs(math.Log(ratio / option.value))

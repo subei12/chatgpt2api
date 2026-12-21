@@ -587,3 +587,18 @@ func TestImageServiceHandlesNullAndEmptyPromptAcrossSaveListSync(t *testing.T) {
 		}
 	}
 }
+
+func TestImageCreatedAtRFC3339(t *testing.T) {
+	original := time.Local
+	time.Local = time.UTC
+	defer func() { time.Local = original }()
+	if got := imageCreatedAtRFC3339("2026-12-21 15:39:57"); got != "2026-12-21T15:39:57Z" {
+		t.Fatalf("naive server time: got %q", got)
+	}
+	if got := imageCreatedAtRFC3339("2026-12-21T23:39:57+08:00"); got != "2026-12-21T23:39:57+08:00" {
+		t.Fatalf("rfc3339 passthrough: got %q", got)
+	}
+	if got := imageCreatedAtRFC3339(""); got != "" {
+		t.Fatalf("empty: got %q", got)
+	}
+}
